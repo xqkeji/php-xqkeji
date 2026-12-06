@@ -31,7 +31,8 @@ xqkeji 低代码开发框架的 PHP C 扩展（二进制分发），包含 Windo
 - `xqkeji.so`：Linux 平台 PHP 扩展
 - `LICENSE.md`：双重授权协议全文（中英双语）
 - `NOTICES`：第三方开源许可声明（Phalcon / BSD 3-Clause、Zephir / MIT），随二进制包一并发放，不得移除
-- `Dockerfile`：Linux 运行镜像（php-fpm + 本扩展 + Composer/PIE 等工具链）的构建文件
+- `LICENSE-roadrunner.md`：RoadRunner 二进制的 MIT 声明全文，只与 `rr` 镜像相关，不进扩展二进制包
+- `Dockerfile`：Linux 运行镜像的构建文件，一个文件两个阶段：`fpm`（php-fpm）与 `rr`（RoadRunner），都含本扩展 + Composer/PIE 等工具链
 - `.dockerignore`：裁剪构建上下文；`.git` 有 100 多 MB（每个版本一份二进制），不排除会显著拖慢构建
 
 ## 版本标签
@@ -54,7 +55,12 @@ xqkeji 低代码开发框架的 PHP C 扩展（二进制分发），包含 Windo
 
 ## Docker 镜像
 
-`.github/workflows/docker.yml` 会在发布时自动构建并推送到 Docker Hub 的 [`xqkeji/xqkeji`](https://hub.docker.com/r/xqkeji/xqkeji)，版本号全部自动推导，不需要手写：
+`.github/workflows/docker.yml` 每次发布同时构建两个镜像，版本号规则完全相同，全部自动推导、不需要手写：
+
+| 镜像 | SAPI | 启动命令 |
+| --- | --- | --- |
+| [`xqkeji/xqkeji`](https://hub.docker.com/r/xqkeji/xqkeji) | php-fpm | `php-fpm`（配外部 nginx / apache） |
+| [`xqkeji/rr-xqkeji`](https://hub.docker.com/r/xqkeji/rr-xqkeji) | php-cli（NTS）+ RoadRunner | `rr serve -c /var/www/html/.rr.yaml` |
 
 | 触发 | 推送标签 | 用途 |
 | --- | --- | --- |
@@ -63,12 +69,39 @@ xqkeji 低代码开发框架的 PHP C 扩展（二进制分发），包含 Windo
 
 镜像内的 `xqkeji.so` 就是当前标签里的同一份文件，构建过程不下载任何外部扩展包；`LICENSE.md` 与 `NOTICES` 一并拷入镜像 `/usr/local/share/licenses/xqkeji/`，**不得移除**。
 
-本地自行构建：
+本地自行构建（不加 `--target` 时默认构建最后一个阶段 `rr`）：
 
 ``` shell
 git checkout v1.2.2
-docker build -t xqkeji/xqkeji:local .
+docker build -t xqkeji/xqkeji:local --target fpm .
+docker build -t xqkeji/rr-xqkeji:local --target rr .
 ```
 
-> 自动发布依赖仓库 Secrets `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN`（token 需有写权限）。
+### RoadRunner 镜像说明
+
+`rr-xqkeji` 的阶段直接建立在 `xqkeji/xqkeji` 的同一份构建层之上，只在末尾多加一层 RoadRunner 二进制（版本钉在 `Dockerfile` 的 `ARG RR_VERSION`）。二进制取自官方镜像 `ghcr.io/roadrunner-server/roadrunner:${RR_VERSION}`（`COPY --from` 只取 `/usr/bin/rr`，官方镜像本身不进最终层），不走 GitHub Releases 的资产下载：与基础镜像同一条仓库通道，可按加速器配置走，架构也由 buildx 自动挑。官方镜像里没有 LICENSE 文件，MIT 声明取自仓库的 `LICENSE-roadrunner.md`，落盘到镜像 `/usr/local/share/licenses/roadrunner/LICENSE`。系统依赖、`install-php-extensions` 装的扩展、Composer、PIE、`xqkeji.so` 与 php-fpm 镜像逐字节相同 —— 不需要为 RoadRunner 重编译扩展：官方 php 镜像的 `-fpm` 与 `-cli` 都是 NTS（ZTS 关闭）构建，fpm 镜像里也一并装了 `/usr/local/bin/php`，而 RoadRunner 正是以独立进程调用这个 CLI 二进制。（需要 ZTS 的是把 PHP 嵌进 Go 进程的 FrankenPHP，与本镜像无关。）
+
+镜像内不预置 `.rr.yaml`：配置里的 `server.command` 要指向应用侧的 worker 桥接脚本，那属于宿主项目。宿主侧至少需要（键名按 RoadRunner 3.x 的配置样例）：
+
+```yaml
+version: '3'
+http:
+  # 样例里默认是 127.0.0.1，容器里必须改成 0.0.0.0 才能被外部访问
+  address: 0.0.0.0:8080
+  pool:
+    # worker 常驻，PHP 的 RSHUTDOWN 不会每请求触发；靠定期重启兜住跨请求残留
+    # 与内存增长。0 表示不限制（默认），生产建议给个非 0 值。
+    max_jobs: 1024
+server:
+  command: "php psr-worker.php"
+  # worker 进程拿到的环境变量来自这里（默认空 map），框架要读的键请显式列出
+  env:
+    APP_ENV: "production"
+```
+
+> 截至当前版本，本框架的 RoadRunner worker 桥接（`psr-worker.php`）尚未提供，`rr-xqkeji` 是「装好扩展和 rr 二进制的运行环境」，能不能跑起来取决于应用侧能否做到请求间状态重置。
+>
+> 静态文件走 `http.static`（`dir` / `allow` / `forbid`）：RoadRunner 官方样例里写的是 `allow: [".txt", ".php"]`，照抄进生产等于把源码当静态资源发出去 —— 原来 nginx 那套「上传目录禁止执行 PHP」的守卫，在这里换成不要把 `.php` 放进 `allow`。
+
+> 自动发布依赖仓库 Secrets `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN`（token 需有写权限；账号级 Read & Write 的 token 同时覆盖 `xqkeji/xqkeji` 与 `xqkeji/rr-xqkeji`）。
 > 同一版本标签可能因上游工具（Composer、PIE）发新版而被重建覆盖；要锁死某一次构建，请引用镜像 digest（`xqkeji/xqkeji@sha256:...`）而不是标签。
