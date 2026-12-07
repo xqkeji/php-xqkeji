@@ -81,7 +81,7 @@ docker build -t xqkeji/rr-xqkeji:local --target rr .
 
 `rr-xqkeji` 的阶段直接建立在 `xqkeji/xqkeji` 的同一份构建层之上，只在末尾多加一层 RoadRunner 二进制（版本钉在 `Dockerfile` 的 `ARG RR_VERSION`）。二进制取自官方镜像 `ghcr.io/roadrunner-server/roadrunner:${RR_VERSION}`（`COPY --from` 只取 `/usr/bin/rr`，官方镜像本身不进最终层），不走 GitHub Releases 的资产下载：与基础镜像同一条仓库通道，可按加速器配置走，架构也由 buildx 自动挑。官方镜像里没有 LICENSE 文件，MIT 声明取自仓库的 `LICENSE-roadrunner.md`，落盘到镜像 `/usr/local/share/licenses/roadrunner/LICENSE`。系统依赖、`install-php-extensions` 装的扩展、Composer、PIE、`xqkeji.so` 与 php-fpm 镜像逐字节相同 —— 不需要为 RoadRunner 重编译扩展：官方 php 镜像的 `-fpm` 与 `-cli` 都是 NTS（ZTS 关闭）构建，fpm 镜像里也一并装了 `/usr/local/bin/php`，而 RoadRunner 正是以独立进程调用这个 CLI 二进制。（需要 ZTS 的是把 PHP 嵌进 Go 进程的 FrankenPHP，与本镜像无关。）
 
-镜像内不预置 `.rr.yaml`：配置里的 `server.command` 要指向应用侧的 worker 桥接脚本，那属于宿主项目。宿主侧至少需要（键名按 RoadRunner 3.x 的配置样例）：
+镜像内不预置 `.rr.yaml`：配置里的 `server.command` 要指向应用侧的 worker 桥接脚本，那属于宿主项目。**一个 rr 进程只服务一个站点**，所以 `.rr.yaml` 放在站点根、随项目走，容器也就一站一个（`dnmmp` 里命名 `rr-<站点>`）。这不是取舍而是 RR 3.3.2 的硬约束：`container/plugins.go` 只把 http 插件注册一次，插件 `Init()` 只读 `http` 这一个配置段，endure 容器没有具名实例机制，`http.<名字>:` 这种写法根本不会被解析（官方 63 KB 的配置样例里也没有任何带点的插件实例键）。宿主侧至少需要（键名按 RoadRunner 3.x 的配置样例）：
 
 ```yaml
 version: '3'
@@ -92,16 +92,24 @@ http:
     # worker 常驻，PHP 的 RSHUTDOWN 不会每请求触发；靠定期重启兜住跨请求残留
     # 与内存增长。0 表示不限制（默认），生产建议给个非 0 值。
     max_jobs: 1024
+  uploads:
+    # multipart 分片的落点；框架 UploadedFile::storeFile 是复制不是 rename，
+    # 源文件不会自动消失，放进项目 runtime/ 下才好随项目清理
+    dir: /var/www/html/runtime/rr-uploads
 server:
-  command: "php psr-worker.php"
+  # 容器内路径；-d display_errors=0 不能省 —— worker 是纯 cli 进程，一旦有字节写进
+  # stdout（含 display_errors 打出的 warning），本轮 headers_sent() 永久为 true，
+  # session_start 自己就失败
+  command: "php -d display_errors=0 /var/www/html/psr-worker.php"
   # worker 进程拿到的环境变量来自这里（默认空 map），框架要读的键请显式列出
   env:
     APP_ENV: "production"
 ```
 
-> 截至当前版本，本框架的 RoadRunner worker 桥接（`psr-worker.php`）尚未提供，`rr-xqkeji` 是「装好扩展和 rr 二进制的运行环境」，能不能跑起来取决于应用侧能否做到请求间状态重置。
+> worker 桥接脚本 `psr-worker.php` 由 `xqkeji/fast-admin` 骨架在项目根提供（`composer create-project` 即落盘），它把 RR 的请求还原成 `$_SERVER`/`$_ENV` 后调用 `App::handle()`，拿到的就是 PSR-7 响应——出口 `xqkeji\http\Response::toPsrResponse()` 自 1.3.10 起有，1.3.11 补齐了附件与响应头、把进程级静态纳入每轮复位，所以常驻模式请用到 **1.3.11 及以后**。
+> 但**已发布的 `xqkeji/rr-xqkeji` 镜像里那份 `xqkeji.so` 还是 1.3.9**（判定依据：`strings xqkeji.so | grep toPsrResponse` 零命中；1.3.10/1.3.11 发布时未触发重建），要跑常驻模式得先出 1.3.11 的镜像。
 >
-> 静态文件走 `http.static`（`dir` / `allow` / `forbid`）：RoadRunner 官方样例里写的是 `allow: [".txt", ".php"]`，照抄进生产等于把源码当静态资源发出去 —— 原来 nginx 那套「上传目录禁止执行 PHP」的守卫，在这里换成不要把 `.php` 放进 `allow`。
+> 静态文件走 `http.static`（`dir` / `allow` / `forbid`）：RoadRunner 官方样例里写的是 `allow: [".txt", ".php"]`，照抄进生产等于把源码当静态资源发出去 —— 原来 nginx 那套「上传目录禁止执行 PHP」的守卫，在这里换成不要把 `.php` 放进 `allow`。`dnmmp` 的 rr 站点由 nginx 继续发静态、只把 `\.php` 反代给 rr，所以这条不适用。
 
 > 自动发布依赖仓库 Secrets `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN`（token 需有写权限；账号级 Read & Write 的 token 同时覆盖 `xqkeji/xqkeji` 与 `xqkeji/rr-xqkeji`）。
 > 同一版本标签可能因上游工具（Composer、PIE）发新版而被重建覆盖；要锁死某一次构建，请引用镜像 digest（`xqkeji/xqkeji@sha256:...`）而不是标签。
