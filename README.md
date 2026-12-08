@@ -107,7 +107,8 @@ server:
 ```
 
 > worker 桥接脚本 `psr-worker.php` 由 `xqkeji/fast-admin` 骨架在项目根提供（`composer create-project` 即落盘），它把 RR 的请求还原成 `$_SERVER`/`$_ENV` 后调用 `App::handle()`，拿到的就是 PSR-7 响应——出口 `xqkeji\http\Response::toPsrResponse()` 自 1.3.10 起有，1.3.11 补齐了附件与响应头、把进程级静态纳入每轮复位，所以常驻模式请用到 **1.3.11 及以后**。
-> 但**已发布的 `xqkeji/rr-xqkeji` 镜像里那份 `xqkeji.so` 还是 1.3.9**（判定依据：`strings xqkeji.so | grep toPsrResponse` 零命中；1.3.10/1.3.11 发布时未触发重建），要跑常驻模式得先出 1.3.11 的镜像。
+> `xqkeji/rr-xqkeji` 与 `xqkeji/xqkeji` 由同一份 docker 工作流在同一次 tag 触发里一起发布（两个阶段、同一版本号规则），所以 v1.3.10 及以后的 rr 镜像与 `latest` 里那份 `xqkeji.so` 都带这个出口；1.3.9 及更早的镜像没有，跑常驻会在响应出口处失败。核对任一镜像：
+> `docker run --rm --entrypoint sh xqkeji/rr-xqkeji:1.3.11 -c 'strings "$(find /usr/local/lib/php/extensions -name xqkeji.so | head -1)" | grep -c toPsrResponse'` —— 非 0 即可用（本机构建的同版本镜像实测输出 3）。
 >
 > 静态文件走 `http.static`（`dir` / `allow` / `forbid`）：RoadRunner 官方样例里写的是 `allow: [".txt", ".php"]`，照抄进生产等于把源码当静态资源发出去 —— 原来 nginx 那套「上传目录禁止执行 PHP」的守卫，在这里换成不要把 `.php` 放进 `allow`。`dnmmp` 的 rr 站点由 nginx 继续发静态、只把 `\.php` 反代给 rr，所以这条不适用。
 
