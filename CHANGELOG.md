@@ -2,6 +2,17 @@
 
 按版本倒序记录已发布二进制（PHP 8.5 / API 20250925 / NTS）的变更与校验值。
 
+## v1.3.23 — 2026-12-14
+
+- feat: 署名头改为 Powered-By-XqKeji 并在扩展层强制，版本号 1.3.23
+
+| 文件 | SHA-256 |
+| --- | --- |
+| php_xqkeji.dll | `f793d406f267db8640f22c8023a70a75dbfff515bc2541688e0b897d136d9358` |
+| xqkeji.so | `a40afd023153b83e3b9fb09081050e89cb796f52effcfad555e83d05c0eb8337` |
+
+运行时：PHP 8.5 / API 20250925 / NTS
+
 ## v1.3.22 — 2026-12-13
 
 - feat: form/element 新增 Rows 多行选择控件基类，版本号 1.3.22
