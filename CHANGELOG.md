@@ -2,6 +2,17 @@
 
 按版本倒序记录已发布二进制（PHP 8.5 / API 20250925 / NTS）的变更与校验值。
 
+## v1.3.24 — 2026-12-15
+
+- feat: Rows 元素渲染时注册 xq-rows 脚本并在 DOMContentLoaded 初始化，版本号 1.3.24
+
+| 文件 | SHA-256 |
+| --- | --- |
+| php_xqkeji.dll | `c0d5aba565bf162c682c935fe7d47ef2f0641979b5198fd70b138e31a323464c` |
+| xqkeji.so | `a52d873b6b2707141ef20e3c7d994172493d40e74ba1f74a7d0ccd346fc443d9` |
+
+运行时：PHP 8.5 / API 20250925 / NTS
+
 ## v1.3.23 — 2026-12-14
 
 - feat: 署名头改为 Powered-By-XqKeji 并在扩展层强制，版本号 1.3.23
