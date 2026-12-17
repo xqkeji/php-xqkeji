@@ -2,6 +2,17 @@
 
 按版本倒序记录已发布二进制（PHP 8.5 / API 20250925 / NTS）的变更与校验值。
 
+## v1.3.25 — 2026-12-17
+
+- feat: 图形验证码入口统一到弹窗并把改名收口，邮箱码改由 captcha_type 单点闸门，版本号 1.3.25
+
+| 文件 | SHA-256 |
+| --- | --- |
+| php_xqkeji.dll | `ad828201b63ff1ae44be1489f91b3697569ceee8b2e05b147de046614150e6e6` |
+| xqkeji.so | `b5c25dd35129f1d54bb0fda0055f9536cdc87e8e32c7eed3c1e1231678e7f837` |
+
+运行时：PHP 8.5 / API 20250925 / NTS
+
 ## v1.3.24 — 2026-12-15
 
 - feat: Rows 元素渲染时注册 xq-rows 脚本并在 DOMContentLoaded 初始化，版本号 1.3.24
