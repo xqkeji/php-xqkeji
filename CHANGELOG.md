@@ -2,6 +2,18 @@
 
 按版本倒序记录已发布二进制（PHP 8.5 / API 20250925 / NTS）的变更与校验值。
 
+## v1.3.26 — 2026-12-18
+
+- chore: 清单生成器 tools/agentdoc.php 落仓，AGENTS.md 写清三条边界与雷区（不占版本号）
+- feat: 出图与校验动作对齐 admin_config.captcha_type，关码时不再出图也不再写会话键，版本号 1.3.26
+
+| 文件 | SHA-256 |
+| --- | --- |
+| php_xqkeji.dll | `e17e7b9911b544f9073dd5d472457859518ae6202aaea431d7ed97462b52f637` |
+| xqkeji.so | `39d633c6a998039310334175ebd95642e47a85ce02be7b2575dbba3d51ed937f` |
+
+运行时：PHP 8.5 / API 20250925 / NTS
+
 ## v1.3.25 — 2026-12-17
 
 - feat: 图形验证码入口统一到弹窗并把改名收口，邮箱码改由 captcha_type 单点闸门，版本号 1.3.25
