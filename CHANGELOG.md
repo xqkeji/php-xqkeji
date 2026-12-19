@@ -2,6 +2,18 @@
 
 按版本倒序记录已发布二进制（PHP 8.5 / API 20250925 / NTS）的变更与校验值。
 
+## v1.3.27 — 2026-12-19
+
+- chore: 发版闸门补装载实测与 sha 复核，推送改 --push/XQ_PUSH=1 显式开闸（不占版本号）
+- feat: where 支持条件组写法，一组 OR 条件编译成嵌套 $or 不再并进顶层桶，版本号 1.3.27
+
+| 文件 | SHA-256 |
+| --- | --- |
+| php_xqkeji.dll | `e53f778ede00e6681d0a3c701eb612976b558a3790650b943504a66504ef7290` |
+| xqkeji.so | `290928be859b4ba918c59cf4575a0d27121e06aff9c329d98e8c8ca0ff0d5b8e` |
+
+运行时：PHP 8.5 / API 20250925 / NTS
+
 ## v1.3.26 — 2026-12-18
 
 - chore: 清单生成器 tools/agentdoc.php 落仓，AGENTS.md 写清三条边界与雷区（不占版本号）
