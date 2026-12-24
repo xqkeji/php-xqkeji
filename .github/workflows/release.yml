@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      # 版本号取自 tag（形如 v1.2.2），PHP 小版本取自 Dockerfile 的 ARG PHP_BRANCH，
+      # 与镜像构建用同一个来源。
+      # tag 名里不要再带 -phpX.Y 后缀：Composer/Packagist 认它为 Invalid version string，
+      # 带后缀的 18 个 tag 会被全部 skip，packagist 上一个版本都发不出去。
+      - name: Parse tag
+        id: tag
+        run: |
+          case $GITHUB_REF_NAME in
+            *-*)
+              echo "::error::tag 名要形如 v1.2.2，不要再带 -phpX.Y 后缀：$GITHUB_REF_NAME"
+              exit 1
+              ;;
+          esac
+          PHP_VERSION=$(sed -n 's/^ARG PHP_BRANCH=\(.*\)$/\1/p' Dockerfile)
+          if [ -z "$PHP_VERSION" ]; then
+            echo '::error::取不到 PHP 小版本，Dockerfile 里要有 ARG PHP_BRANCH=x.y 这一行'
+            exit 1
+          fi
+          # 资产名里的版本用标签原样（含 v），不要剥掉 v：PIE 取的是 Composer 报告的版本串，
+          # 标签带 v 时 Packagist 保留 v，于是它找的是 php_xqkeji-v1.2.1_php8.5-...；
+          # 剥掉 v 发布的资产 PIE 一个都找不到（实测报错见下两个 step 的注释）。
+          echo "TAG_REF=$GITHUB_REF_NAME" >> $GITHUB_OUTPUT
+          echo "PHP_VERSION=$PHP_VERSION" >> $GITHUB_OUTPUT
+          echo "打包 $GITHUB_REF_NAME 的 php$PHP_VERSION 二进制"
+      
+      - name: 校验二进制的档位
+        # 本扩展只发 ZTS，档名里的 ts/zts 是按这个前提写死的，所以先验工作树这两份确实是
+        # ZTS 且同一次构建：漏验会把 NTS 二进制按 ZTS 名字发出去，装不上时才在用户机器上
+        # 报 undefined symbol，那时资产已经挂上 Release 了。
+        # Windows 看 .dll 内嵌的 "PHP Extension Build" 串；Linux 看 .so 的未定义符号——
+        # ZTS 引用 file_globals_id，NTS 只有 file_globals。两个方向都判「缺少 ZTS 的特征」，
+        # 这样 nm 不可用或 .so 读不出来时也会判失败，不会放行。
+        run: |
+          set -eu
+          if ! grep -aqE 'API[0-9]{8},TS,VS[0-9]+' php_xqkeji.dll; then
+            echo '::error::php_xqkeji.dll 内嵌的 PHP Extension Build 不是 TS 档，别按 -ts 资产名发布'
+            exit 1
+          fi
+          if ! nm -D --undefined-only xqkeji.so | grep -q 'file_globals_id'; then
+            echo '::error::xqkeji.so 没有 file_globals_id 这个未定义符号，不是 ZTS 构建（或 nm 不可用）'
+            exit 1
+          fi
+          api_dll=$(grep -aoE 'API[0-9]{8}' php_xqkeji.dll | sort -u | head -1)
+          api_so=$(grep -aoE 'API[0-9]{8}' xqkeji.so | sort -u | head -1)
+          if [ -z "$api_dll" ] || [ "$api_dll" != "$api_so" ]; then
+            echo "::error::两份二进制的 ZEND_MODULE_API_NO 不一致或缺失：dll=${api_dll:-空} so=${api_so:-空}，只发得出一边的构建"
+            exit 1
+          fi
+          echo "二进制档位校验通过：$api_dll / ZTS（Windows 编译器串见下一步的档名）"
+
+      - name: Package Windows DLL
+        # PIE 在 Windows 上只走 windows-binary 这一种下载方式（DownloadUrlMethod.php 里
+        # 遇到 Windows 直接 return，composer.json 的 download-url-method 在 Windows 不参与），
+        # 而它的资产名与包内 DLL 名都由 src/Platform/WindowsExtensionAssetName.php 定死：
+        #   php_{扩展名}-{版本}-{PHP小节}-{nts|ts}-{编译器}-{架构}.(zip|dll)
+        # 其中 {版本} 是 Composer 报告的版本串，标签带 v 时就是 v1.2.1（PIE 不剥 v）。
+        # 档位与编译器两个字段实测自本仓库这份 .dll 内嵌的 "PHP Extension Build =>
+        # API20261112,TS,VS18"，给出 ts 与 vs18；php_uname('m') 的 AMD64 归一成 x86_64。
+        # 本扩展只编了 ZTS（composer.json 里 support-nts: false），所以只发 ts 一份；
+        # 该文件还会按 {编译器}-{ts} 的倒序再试一次，两种顺序任选其一即可。
+        # 换 PHP 小版本时编译器档位也会跟着换（VS17 -> VS18），届时要按新 .dll 那行串同步改这里。
+        run: |
+          mkdir -p dist
+          base="php_xqkeji-${{ steps.tag.outputs.TAG_REF }}-${{ steps.tag.outputs.PHP_VERSION }}-ts-vs18-x86_64"
+          cp php_xqkeji.dll "${base}.dll"
+          zip -j "dist/${base}.zip" "${base}.dll"
+          rm -f "${base}.dll"
+      
+      - name: Package Linux SO
+        # 这个名字是 PIE 的 pre-packaged-binary 模板（src/Platform/PrePackagedBinaryAssetName.php
+        # 的 'php_%s-%s_php%s-%s-%s-%s%s%s.zip'）代入 x86_64/linux/glibc/zts 的结果，
+        # 包内必须是根目录下的 xqkeji.so（zip -j 保证），别按 Windows 那套改名。
+        # 档位串两侧不对称，别互相抄：Linux 是 -zts，Windows 是 -ts。
+        # ZTS 目标上没有「无后缀」这一档候选——源码把 -zts 同时填进带后缀和不带后缀两个
+        # 模板，去重后只剩 -zts，所以旧的 -glibc.zip / -glibc-nts.zip 在 ZTS 机器上命不中。
+        # PIE 1.5.5 在容器里实测报出的候选清单（任一命中即可，ZTS 下带不带后缀两个模板
+        # 都填 -zts）：
+        #   php_xqkeji-v1.6.3_php8.6-x86_64-linux-glibc-zts.{zip,tgz} 以及 anylibc 的同名 2 个
+        run: |
+          mkdir -p dist
+          zip -j dist/php_xqkeji-${{ steps.tag.outputs.TAG_REF }}_php${{ steps.tag.outputs.PHP_VERSION }}-x86_64-linux-glibc-zts.zip xqkeji.so
+      
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          generate_release_notes: true
