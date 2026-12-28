@@ -2,6 +2,18 @@
 
 按版本倒序记录已发布二进制的变更与校验值。本扩展只分发 ZTS 一档，每条末尾的「运行时」行标明该版二进制对应的 PHP 小版本 / API / 线程档位。
 
+## v1.6.6 — 2026-12-28
+
+- feat: 配置缓存补数据侧失效指纹（版本号 1.6.6）—— AbstractConfigCache 的构造在 XQ_CACHE_TTL 之后多比一次「数据指纹」：子类可实现 getDbStamp() 返回一个底层数据一变就一定变的短串，基类把它连同缓存文件落到 <缓存文件>.php.stamp，每次构造比一次、不等就重建。AdminConfig 取 Mongo config 集合的「行数 + 最大 update_time」，TreeConfig 对节点表同理（它原先连写侧事件都没有，getConfigFiles() 恒空，节点改完只能人工点后台「更新缓存文件」）。不给批量写补 afterUpdate/afterDelete 事件，是因为 mongodb/Model.zep:725 在任何 update 路径（含 save(data,where)）都会自动抬 update_time、删除改的是行数，两样都已在指纹里；仍盖不住的只剩绕过框架直接改库又不动 update_time 的那类（手工 update、恢复备份），那由上一版的 XQ_CACHE_TTL 封顶。指纹在读数据之前取——事后取的话，读完与落盘之间插进来的一次改库会被标成「已含」，之后每次比对都相等、那条改动永久读不到，先取只会多重建一次；缓存写成才落 .stamp，写失败不记，避免「指纹说新、缓存还是旧的」自我封口。XQ_CACHE_STAMP=false 关掉这步即退回 1.6.5 行为（代价是每次构造多两次库查询，库在另一台机器上时要算这笔账）；库不通时 getDbStamp() 返回 null 当作没变化，缓存文件存在的意义正是顶住请求，不该因判不了指纹把整站变 500。两处实现都用 create_instance/Model::getModel 各取一个新实例：order()/count()/value() 由 mongodb/Model.zep:1094 的 __call 转发，Zephir 编译期按声明类查方法，new Config()->order(...) 直接报 does not implement method；而 Model::db() 复用 queryInstance，同一实例先 order 再 count 会把排序带进 count
+- docs: 补记数据侧指纹的秒级粒度（不改扩展行为，只动 README 与 getDbStamp 的说明）—— 实测同一秒内绕开写侧事件连改两回库，指纹的两个输入（行数、最大 update_time）都不会再动，.stamp 停在第一次的值、缓存不跟进；隔 1.2 秒再写，下一轮就读到。要压到零得把 update_time 改成毫秒，那会动到写库的数据格式，本版不做，静默期由 XQ_CACHE_TTL 封顶。同时把线上正/反向实测的数字写进 README：改回 admin_email 的 update_time 后下一个请求重建（mtime 09:37:44→09:39:33、stamp 4-1798421343→4-1798369551），随后五个请求 mtime 与 stamp 都不动；同一脚本 NOSTAMP 对照始终读不到新值
+
+| 文件 | SHA-256 |
+| --- | --- |
+| php_xqkeji.dll | `b857891c5b8fa7ba581ba995cafdef41761f421ab87c622ecd4e31196cf7bee4` |
+| xqkeji.so | `4b70087bf419ee306823393b148e8917d1fd703fe42d6d947e76ffb8a0600b5d` |
+
+运行时：PHP 8.6 / API 20261112 / ZTS
+
 ## v1.6.5 — 2026-12-28
 
 - feat: 配置缓存的两处失效补口（版本号 1.6.5）—— LangConfig 的监视表原先只列各包与各模块的 lang 文件，config/composer.php 自己不在里面，而包文件的 mtime 是发布/打包日期、可能比装机时写下的那份缓存旧，于是「新装了一个带语言的模块」这一类变更在 mtime 判定上永远看不见（SystemConfig 扫整个 config/ 早已盖住这头，lang 侧漏了）；AbstractConfigCache 的构造在 XQ_DEVELOP 门之外加一条 XQ_CACHE_TTL 判定，AdminConfig 的上游是 Mongo 的 config 集合、TreeConfig 的是节点表，两者 getConfigFiles() 返回空、mtime 判定对它们恒为假，生产模式下不经 save() 的批量写与直接改库/恢复备份就再没有路径能让缓存翻新，开关未定义时行为与旧版逐字一致，取常量而不是 param 是因为 param 自己就是一个缓存类、基类构造里读它会在 Container 登记 _instances 之前递归构造同一个服务
