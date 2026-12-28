@@ -2,6 +2,17 @@
 
 按版本倒序记录已发布二进制的变更与校验值。本扩展只分发 ZTS 一档，每条末尾的「运行时」行标明该版二进制对应的 PHP 小版本 / API / 线程档位。
 
+## v1.6.5 — 2026-12-28
+
+- feat: 配置缓存的两处失效补口（版本号 1.6.5）—— LangConfig 的监视表原先只列各包与各模块的 lang 文件，config/composer.php 自己不在里面，而包文件的 mtime 是发布/打包日期、可能比装机时写下的那份缓存旧，于是「新装了一个带语言的模块」这一类变更在 mtime 判定上永远看不见（SystemConfig 扫整个 config/ 早已盖住这头，lang 侧漏了）；AbstractConfigCache 的构造在 XQ_DEVELOP 门之外加一条 XQ_CACHE_TTL 判定，AdminConfig 的上游是 Mongo 的 config 集合、TreeConfig 的是节点表，两者 getConfigFiles() 返回空、mtime 判定对它们恒为假，生产模式下不经 save() 的批量写与直接改库/恢复备份就再没有路径能让缓存翻新，开关未定义时行为与旧版逐字一致，取常量而不是 param 是因为 param 自己就是一个缓存类、基类构造里读它会在 Container 登记 _instances 之前递归构造同一个服务
+
+| 文件 | SHA-256 |
+| --- | --- |
+| php_xqkeji.dll | `c417d9e139d2792fbcd5373597563bc8f6d0e97b9a2f6902bf742b8450ac0a00` |
+| xqkeji.so | `df3e9ec96a446f2d431d0f1a08dab673310f2cea6317e12b503abf5c2fa6be0a` |
+
+运行时：PHP 8.6 / API 20261112 / ZTS
+
 ## v1.6.4 — 2026-12-27
 
 - fix: 消除 PHP 8.6 下的运行告警与表单空选项误判（版本号 1.6.4）—— Url::get 的空 uri 与 Menu 的空 url 都是合法入参，读 uri[0]/url[0] 前先判长度，否则 Uninitialized string offset 0 会随调用栈内联进页面；Router 那七处 str[0]=="[" 同补长度守卫；LangConfig 取词在路由未命中时把 null 模块名当空串（null 当下标在 8.4 起连 isset/empty 都报弃用）；AbstractConfigCache 的 is_double 改 is_float、mongodb/Model 的 is_integer 改 is_int（这两个别名自 8.6 起调用即 E_DEPRECATED）；Check/Radio 用 ===null 判「没配选项」，此前 ==null 对空数组为真会退化成单控件分支，绑定值是数组时把数组写进 value 属性导致渲染抛「不能被渲染」
