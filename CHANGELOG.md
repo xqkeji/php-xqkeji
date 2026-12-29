@@ -2,6 +2,17 @@
 
 按版本倒序记录已发布二进制的变更与校验值。本扩展只分发 ZTS 一档，每条末尾的「运行时」行标明该版二进制对应的 PHP 小版本 / API / 线程档位。
 
+## v1.6.8 — 2026-12-29
+
+- fix: 模型构造回填 className，按类名注册的模型事件从恒不派发变为可派发（版本号 1.6.8）—— mongodb/Model.zep:240-247 只在构造参数非空时把 className 写进属性，而应用模型的唯一来路 mvc/builder/Model.zep:88 是无参 new（create_instance），所以属性恒是 185 行声明的空串；Event::trigger 取键用 method_exists(getClassName) ? getClassName() : get_class（Event.zep:133-142），空串小写后在 events 表里必然落空，接着静默走 method_exists 与模型 event 属性两条回退，都不命中就当没有事件——config/event.php 里按模型类名注册的那类写法在 1.6.7 及以前全部无效，且不报错。表单侧同一件事由 AbstractForm.zep:123-132 的 get_class 兜底，所以表单与元素的注册一直好用，坏的只有模型这一半。真机证据：crm 库 admin_dept 技术部那条 leader 存成了 JSON 字符串，说明它的 beforeWrite 归一化从没跑过，按 leader.uid 反查部门因此恒空。修法是在 else 分支把已经是 get_class(this) 的局部变量回填给属性，四行注释写明这行为什么不能省。不动 setAttr 的「同字段只写一次」闸门（Model.zep:1313）——那是表单绑定与显式赋值的优先级语义，改动影响面比这条 bug 大；消费者要绕过闸门写归一化值走 data()（Model.zep:1194），xq-app-admin 的部门负责人事件已按这条路改。验证是同一探针同一份 ini 只换 DLL：1.6.7 侧 getClassName 是空串、leader 保持字符串，1.6.8 侧 getClassName 拿到全类名、beforeWrite 与 beforeInsert 都进、leader 落成 MongoDB 原生数组，并由 getChangedData 带进差分入库。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| php_xqkeji.dll | `34dda429ca0dc49ecbe78da53771e18d96c9bf359bb09736e68675af6bc643c1` |
+| xqkeji.so | `87d1b29d096746d16d85f5a2591aab51e04cf94196698d1539050286be44b761` |
+
+运行时：PHP 8.6 / API 20261112 / ZTS
+
 ## v1.6.7 — 2026-12-29
 
 - fix: 缺失语言键回写的四处收口（版本号 1.6.7）—— LangConfig::buildMiss 原先把 composer 模块的缺失键写回 vendor/xqkeji/<包>/src/lang/<语言>.php，宿主用 path 仓库时那条路径是指向源码仓的联接，一次取词就能把 identity 行写进开发者自己的文件并被提交；装真目录的站点里 composer update/reinstall 又会无声把它冲掉。改成落 runtime/app/lang-missing/<模块>.<语言>.php 等人显式采纳（模块既不在 app 也不在 composerMap 里就跳过），两个坏处都没有。t() 取词多比一条 data != key：值恰好等于键本身的正是 buildMiss 当年回写的占位记录，它一旦遮蔽 base 段的真译文，提示就永久停在英文上、补多少译文都不生效，而键自映射本来就等价于返回键，跳过它不改变任何输出。记账条件再加 isset this->data["base"]：缓存翻新只认 getConfigFiles() 当时列出的文件，包文件的 mtime 是发布/打包日期、新装的包未必比缓存新，拿一份陈旧缓存去永久改源码不成立，只在 base 段在场时记账。file_put_contents 补 LOCK_EX（生成 C 里折叠成 ZVAL_LONG 2，与 PHP 常量实测同值）防常驻多 worker 交错写坏同一份文件。
