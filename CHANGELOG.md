@@ -2,6 +2,17 @@
 
 按版本倒序记录已发布二进制的变更与校验值。本扩展只分发 ZTS 一档，每条末尾的「运行时」行标明该版二进制对应的 PHP 小版本 / API / 线程档位。
 
+## v1.6.7 — 2026-12-29
+
+- fix: 缺失语言键回写的四处收口（版本号 1.6.7）—— LangConfig::buildMiss 原先把 composer 模块的缺失键写回 vendor/xqkeji/<包>/src/lang/<语言>.php，宿主用 path 仓库时那条路径是指向源码仓的联接，一次取词就能把 identity 行写进开发者自己的文件并被提交；装真目录的站点里 composer update/reinstall 又会无声把它冲掉。改成落 runtime/app/lang-missing/<模块>.<语言>.php 等人显式采纳（模块既不在 app 也不在 composerMap 里就跳过），两个坏处都没有。t() 取词多比一条 data != key：值恰好等于键本身的正是 buildMiss 当年回写的占位记录，它一旦遮蔽 base 段的真译文，提示就永久停在英文上、补多少译文都不生效，而键自映射本来就等价于返回键，跳过它不改变任何输出。记账条件再加 isset this->data["base"]：缓存翻新只认 getConfigFiles() 当时列出的文件，包文件的 mtime 是发布/打包日期、新装的包未必比缓存新，拿一份陈旧缓存去永久改源码不成立，只在 base 段在场时记账。file_put_contents 补 LOCK_EX（生成 C 里折叠成 ZVAL_LONG 2，与 PHP 常量实测同值）防常驻多 worker 交错写坏同一份文件。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| php_xqkeji.dll | `2e19553607743ade0915a727af3ccbf3109e3c7edf66faca8da03f9003abe99b` |
+| xqkeji.so | `00bf447cfd9e60f6085d1e7c03afc2be3a68d23dfa6d39b1ee06500a550cc420` |
+
+运行时：PHP 8.6 / API 20261112 / ZTS
+
 ## v1.6.6 — 2026-12-28
 
 - feat: 配置缓存补数据侧失效指纹（版本号 1.6.6）—— AbstractConfigCache 的构造在 XQ_CACHE_TTL 之后多比一次「数据指纹」：子类可实现 getDbStamp() 返回一个底层数据一变就一定变的短串，基类把它连同缓存文件落到 <缓存文件>.php.stamp，每次构造比一次、不等就重建。AdminConfig 取 Mongo config 集合的「行数 + 最大 update_time」，TreeConfig 对节点表同理（它原先连写侧事件都没有，getConfigFiles() 恒空，节点改完只能人工点后台「更新缓存文件」）。不给批量写补 afterUpdate/afterDelete 事件，是因为 mongodb/Model.zep:725 在任何 update 路径（含 save(data,where)）都会自动抬 update_time、删除改的是行数，两样都已在指纹里；仍盖不住的只剩绕过框架直接改库又不动 update_time 的那类（手工 update、恢复备份），那由上一版的 XQ_CACHE_TTL 封顶。指纹在读数据之前取——事后取的话，读完与落盘之间插进来的一次改库会被标成「已含」，之后每次比对都相等、那条改动永久读不到，先取只会多重建一次；缓存写成才落 .stamp，写失败不记，避免「指纹说新、缓存还是旧的」自我封口。XQ_CACHE_STAMP=false 关掉这步即退回 1.6.5 行为（代价是每次构造多两次库查询，库在另一台机器上时要算这笔账）；库不通时 getDbStamp() 返回 null 当作没变化，缓存文件存在的意义正是顶住请求，不该因判不了指纹把整站变 500。两处实现都用 create_instance/Model::getModel 各取一个新实例：order()/count()/value() 由 mongodb/Model.zep:1094 的 __call 转发，Zephir 编译期按声明类查方法，new Config()->order(...) 直接报 does not implement method；而 Model::db() 复用 queryInstance，同一实例先 order 再 count 会把排序带进 count
